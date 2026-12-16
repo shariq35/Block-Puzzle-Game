@@ -2,12 +2,12 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#36559C"
+    android:background="#284285"
     android:fitsSystemWindows="true"
     android:orientation="vertical"
     android:padding="12dp">
 
-    <!-- Top Score & Restart Bar -->
+    <!-- Top Score, Best & Restart Bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -40,18 +40,55 @@
             android:id="@+id/restartButton"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:backgroundTint="#253D75"
+            android:backgroundTint="#192C5E"
             android:padding="0dp"
             android:text="↻"
             android:textColor="#FFFFFF"
             android:textSize="20sp" />
     </LinearLayout>
 
-    <!-- Game View (LEVEL + Gems + 3D Board Canvas) -->
+    <!-- Main Pro Game Canvas -->
     <com.shariq35.blockpuzzlegame.BlockGameView
         android:id="@+id/blockGameView"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
+
+    <!-- Bottom Power-Up Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingTop="6dp">
+
+        <Button
+            android:id="@+id/rotateButton"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:backgroundTint="#192C5E"
+            android:text="🔄 Rotate (2)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Space
+            android:layout_width="12dp"
+            android:layout_height="wrap_content" />
+
+        <Button
+            android:id="@+id/bombButton"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:backgroundTint="#B91C1C"
+            android:text="💣 Bomb (1)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
 </LinearLayout>
