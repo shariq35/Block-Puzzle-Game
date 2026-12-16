@@ -6,449 +6,643 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.random.Random
 
 class BlockGameView @JvmOverloads constructor(
     context: Context,
-    attrs: AttributeSet? = null
-) : View(context, attrs) {
-
-    var onScoreChanged: ((Int) -> Unit)? = null
-    var onLevelChanged: ((Int) -> Unit)? = null
-    var onGemChanged: ((Int, Int) -> Unit)? = null
-    var onGameOver: (() -> Unit)? = null
-    var onLevelCompleted: (() -> Unit)? = null
-
-    private val n = 8
-    private val board = Array(n) { IntArray(n) }
-    private val gems = Array(n) { IntArray(n) } // 0 none, 1 green, 2 gold
-    private var score = 0
-    private var level = 1
-    private var greenLeft = 1
-    private var goldLeft = 2
-    private var combo = 0
-    private var gameOver = false
-    private var levelComplete = false
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : View(context, attrs, defStyleAttr) {
 
     private data class Piece(
-        val shape: Array<IntArray>,
+        var shape: List<Pair<Int, Int>>,
         val color: Int,
-        val gemRow: Int = -1,
-        val gemCol: Int = -1,
-        val gemType: Int = 0,
+        var gemRow: Int = -1,
+        var gemCol: Int = -1,
+        var gemType: Int = 0,
         var used: Boolean = false
     )
 
     private data class Particle(
-        var x: Float, var y: Float, val color: Int,
-        var vx: Float, var vy: Float, var life: Float = 1f
+        var x: Float,
+        var y: Float,
+        var vx: Float,
+        var vy: Float,
+        var life: Int,
+        val color: Int
     )
 
-    private val colors = intArrayOf(
-        Color.rgb(239, 55, 70), Color.rgb(52, 125, 235),
-        Color.rgb(39, 194, 190), Color.rgb(102, 190, 65),
-        Color.rgb(151, 91, 220), Color.rgb(245, 145, 35),
-        Color.rgb(245, 195, 48)
-    )
+    var onScoreChanged: ((Int) -> Unit)? = null
+    var onLevelChanged: ((Int) -> Unit)? = null
+    var onPowerUpsChanged: ((Int, Int, Boolean) -> Unit)? = null
+    var onGameOver: (() -> Unit)? = null
+    var onLevelComplete: ((Int) -> Unit)? = null
 
-    private val shapes = listOf(
-        arrayOf(intArrayOf(1)),
-        arrayOf(intArrayOf(1, 1)),
-        arrayOf(intArrayOf(1), intArrayOf(1)),
-        arrayOf(intArrayOf(1, 1, 1)),
-        arrayOf(intArrayOf(1), intArrayOf(1), intArrayOf(1)),
-        arrayOf(intArrayOf(1, 1), intArrayOf(1, 1)),
-        arrayOf(intArrayOf(1, 1, 1), intArrayOf(1, 1, 1), intArrayOf(1, 1, 1)),
-        arrayOf(intArrayOf(1, 0), intArrayOf(1, 0), intArrayOf(1, 1)),
-        arrayOf(intArrayOf(0, 1), intArrayOf(0, 1), intArrayOf(1, 1)),
-        arrayOf(intArrayOf(1, 1, 1), intArrayOf(0, 1, 0)),
-        arrayOf(intArrayOf(1, 1, 0), intArrayOf(0, 1, 1)),
-        arrayOf(intArrayOf(1, 1, 1, 1))
-    )
+    var currentScore: Int = 0
+        private set
 
+    var currentLevel: Int = 1
+        private set
+
+    private val boardSize = 8
+    private val board = Array(boardSize) { IntArray(boardSize) }
+    private val gemBoard = Array(boardSize) { IntArray(boardSize) }
     private val tray = arrayOfNulls<Piece>(3)
     private val particles = mutableListOf<Particle>()
-    private var dragging = -1
-    private var fingerX = 0f
-    private var fingerY = 0f
+    private val random = Random(System.currentTimeMillis())
 
-    private var boardLeft = 0f
-    private var boardTop = 0f
-    private var cell = 0f
-    private var trayTop = 0f
-    private var goalTop = 0f
+    private val blockColors = intArrayOf(
+        Color.rgb(49, 170, 255),
+        Color.rgb(255, 157, 55),
+        Color.rgb(161, 104, 255),
+        Color.rgb(49, 210, 151),
+        Color.rgb(255, 91, 125),
+        Color.rgb(255, 211, 72)
+    )
 
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(12, 27, 65) }
-    private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(25, 43, 91) }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(9, 20, 52)
-        style = Paint.Style.STROKE
-        strokeWidth = 2f
-    }
-    private val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        alpha = 85
-    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
         typeface = android.graphics.Typeface.DEFAULT_BOLD
     }
-    private val tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 65) } catch (_: Exception) { null }
+
+    private var boardLeft = 0f
+    private var boardTop = 0f
+    private var cell = 0f
+    private var trayTop = 0f
+    private var dragging = -1
+    private var fingerX = 0f
+    private var fingerY = 0f
+
+    private var rotateCharges = 2
+    private var bombCharges = 1
+    private var bombModeActive = false
+    private var gameOver = false
+    private var levelComplete = false
+    private var combo = 0
+    private var greenLeft = 1
+    private var goldLeft = 2
 
     init {
+        isClickable = true
         setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        startLevel(1)
     }
 
     fun resetGame() {
-        score = 0
-        combo = 0
-        startLevel(1)
-        onScoreChanged?.invoke(score)
-    }
-
-    private fun startLevel(value: Int) {
-        level = value
+        currentScore = 0
+        currentLevel = 1
+        rotateCharges = 2
+        bombCharges = 1
+        bombModeActive = false
         gameOver = false
         levelComplete = false
-        dragging = -1
-        for (r in 0 until n) {
+        combo = 0
+        onScoreChanged?.invoke(currentScore)
+        startLevel(1)
+    }
+
+    fun nextLevel() {
+        if (!levelComplete) return
+        startLevel(currentLevel + 1)
+    }
+
+    private fun startLevel(level: Int) {
+        currentLevel = level
+        gameOver = false
+        levelComplete = false
+        combo = 0
+        greenLeft = 1 + currentLevel / 2
+        goldLeft = 2 + currentLevel / 2
+
+        for (r in 0 until boardSize) {
             board[r].fill(0)
-            gems[r].fill(0)
+            gemBoard[r].fill(0)
         }
 
-        greenLeft = 1 + (level / 3)
-        goldLeft = 1 + ((level + 1) / 3)
-
-        // A few fixed obstacles make each level feel like an adventure.
-        val obstacleCount = min(5 + level, 15)
-        var added = 0
-        var tries = 0
-        while (added < obstacleCount && tries < 150) {
-            tries++
-            val r = Random.nextInt(2, n)
-            val c = Random.nextInt(n)
+        val obstacleCount = min(18, 4 + currentLevel)
+        var placed = 0
+        while (placed < obstacleCount) {
+            val r = random.nextInt(boardSize)
+            val c = random.nextInt(boardSize)
             if (board[r][c] == 0) {
-                board[r][c] = colors.random()
-                if (added == 0 || added == 3) gems[r][c] = 1
-                if (added == 1 || added == 4) gems[r][c] = 2
-                added++
+                board[r][c] = blockColors.random()
+                placed++
             }
         }
-        onLevelChanged?.invoke(level)
-        onGemChanged?.invoke(greenLeft, goldLeft)
+
         refillTray()
+        onLevelChanged?.invoke(currentLevel)
+        onScoreChanged?.invoke(currentScore)
+        notifyPowerUps()
         invalidate()
     }
+
+    private fun shapes(): List<List<Pair<Int, Int>>> = listOf(
+        listOf(0 to 0),
+        listOf(0 to 0, 0 to 1),
+        listOf(0 to 0, 1 to 0),
+        listOf(0 to 0, 0 to 1, 0 to 2),
+        listOf(0 to 0, 1 to 0, 2 to 0),
+        listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1),
+        listOf(0 to 0, 1 to 0, 2 to 0, 2 to 1),
+        listOf(0 to 0, 0 to 1, 0 to 2, 1 to 1),
+        listOf(0 to 0, 0 to 1, 1 to 1, 1 to 2),
+        listOf(0 to 1, 1 to 0, 1 to 1, 1 to 2),
+        listOf(0 to 0, 0 to 1, 0 to 2, 0 to 3),
+        listOf(0 to 0, 1 to 0, 2 to 0, 3 to 0)
+    )
 
     private fun refillTray() {
         for (i in 0..2) {
-            val s = shapes.random()
-            var gr = -1
-            var gc = -1
-            var gt = 0
-            if ((greenLeft > 0 || goldLeft > 0) && Random.nextFloat() < 0.40f) {
-                val cells = mutableListOf<Pair<Int, Int>>()
-                for (r in s.indices) for (c in s[r].indices) {
-                    if (s[r][c] == 1) cells.add(r to c)
-                }
-                val chosen = cells.random()
-                gr = chosen.first
-                gc = chosen.second
-                gt = when {
-                    greenLeft > 0 && goldLeft > 0 -> if (Random.nextBoolean()) 1 else 2
-                    greenLeft > 0 -> 1
-                    else -> 2
-                }
+            val shape = shapes().random()
+            var gemRow = -1
+            var gemCol = -1
+            var gemType = 0
+
+            if (random.nextFloat() < 0.45f) {
+                val gemCell = shape.random()
+                gemRow = gemCell.first
+                gemCol = gemCell.second
+                gemType = if (random.nextBoolean()) 1 else 2
             }
-            tray[i] = Piece(s, colors.random(), gr, gc, gt)
+
+            tray[i] = Piece(
+                shape = shape,
+                color = blockColors.random(),
+                gemRow = gemRow,
+                gemCol = gemCol,
+                gemType = gemType
+            )
         }
         checkGameOver()
         invalidate()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        goalTop = h * 0.015f
-        val boardSize = min(w * 0.94f, h * 0.60f)
-        cell = boardSize / n
-        boardLeft = (w - boardSize) / 2f
-        boardTop = h * 0.17f
-        trayTop = boardTop + boardSize + h * 0.055f
-        checkGameOver()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        if (cell <= 0f) return
-        drawGoals(canvas)
-
-        val size = cell * n
-        canvas.drawRoundRect(
-            boardLeft - 5f, boardTop - 5f,
-            boardLeft + size + 5f, boardTop + size + 5f,
-            13f, 13f, framePaint
-        )
-
-        for (r in 0 until n) for (c in 0 until n) {
-            val l = boardLeft + c * cell
-            val t = boardTop + r * cell
-            canvas.drawRect(l, t, l + cell, t + cell, tilePaint)
-            canvas.drawRect(l, t, l + cell, t + cell, borderPaint)
-            if (board[r][c] != 0) {
-                drawBlock(canvas, l + 2, t + 2, l + cell - 2, t + cell - 2,
-                    board[r][c], gems[r][c])
-            }
-        }
-
-        if (dragging >= 0) {
-            val piece = tray[dragging]
-            if (piece != null) {
-                val pos = targetPosition(piece)
-                if (pos != null && canPlace(piece.shape, pos.first, pos.second)) {
-                    for (r in piece.shape.indices) for (c in piece.shape[r].indices) {
-                        if (piece.shape[r][c] == 1) {
-                            val l = boardLeft + (pos.second + c) * cell + 3
-                            val t = boardTop + (pos.first + r) * cell + 3
-                            canvas.drawRoundRect(l, t, l + cell - 6, t + cell - 6, 8f, 8f, ghostPaint)
-                        }
-                    }
-                }
-            }
-        }
-
-        val slot = width / 3f
-        val mini = cell * 0.53f
-        for (i in 0..2) {
-            if (i == dragging) continue
-            val piece = tray[i] ?: continue
-            if (piece.used) continue
-            drawPiece(canvas, piece, slot * i + slot / 2f, trayTop + (height - trayTop) / 2f, mini)
-        }
-
-        if (dragging >= 0) {
-            tray[dragging]?.let {
-                drawPiece(canvas, it, fingerX, fingerY - cell * 1.4f, cell)
-            }
-        }
-
-        drawParticles(canvas)
-    }
-
-    private fun drawGoals(canvas: Canvas) {
-        val y = goalTop + cell * 0.68f
-        val left = width * 0.39f
-        val right = width * 0.61f
-        drawGem(canvas, left, y - cell * 0.12f, cell * 0.34f, 1)
-        drawGem(canvas, right, y - cell * 0.12f, cell * 0.34f, 2)
-        textPaint.textSize = cell * 0.43f
-        textPaint.color = Color.WHITE
-        canvas.drawText(greenLeft.toString(), left, y + cell * 0.62f, textPaint)
-        canvas.drawText(goldLeft.toString(), right, y + cell * 0.62f, textPaint)
-        textPaint.textSize = cell * 0.38f
-        canvas.drawText("LEVEL $level", width / 2f, goalTop + cell * 0.15f, textPaint)
-    }
-
-    private fun drawPiece(canvas: Canvas, piece: Piece, centerX: Float, centerY: Float, unit: Float) {
-        val rows = piece.shape.size
-        val cols = piece.shape[0].size
-        val startX = centerX - cols * unit / 2f
-        val startY = centerY - rows * unit / 2f
-        for (r in 0 until rows) for (c in 0 until cols) {
-            if (piece.shape[r][c] == 1) {
-                val gt = if (r == piece.gemRow && c == piece.gemCol) piece.gemType else 0
-                val l = startX + c * unit + 1.5f
-                val t = startY + r * unit + 1.5f
-                drawBlock(canvas, l, t, l + unit - 3f, t + unit - 3f, piece.color, gt)
-            }
-        }
-    }
-
-    private fun drawBlock(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, color: Int, gem: Int) {
-        val rect = RectF(l, t, r, b)
-        p.style = Paint.Style.FILL
-        p.color = color
-        canvas.drawRoundRect(rect, 5f, 5f, p)
-
-        val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = max(2f, (r - l) * 0.09f)
-         this.color = Color.argb(150, 255, 255, 255)
-        }
-        canvas.drawLine(l + 3, t + 3, r - 4, t + 3, light)
-        canvas.drawLine(l + 3, t + 3, l + 3, b - 4, light)
-
-        val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = max(2f, (r - l) * 0.10f)
-          this.color = Color.argb(130, 0, 0, 0)
-        }
-        canvas.drawLine(r - 3, t + 3, r - 3, b - 3, shade)
-        canvas.drawLine(l + 3, b - 3, r - 3, b - 3, shade)
-
-        if (gem != 0) drawGem(canvas, (l + r) / 2, (t + b) / 2, (r - l) * 0.29f, gem)
-    }
-
-    private fun drawGem(canvas: Canvas, cx: Float, cy: Float, radius: Float, type: Int) {
-        val path = Path()
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        if (type == 1) {
-            path.moveTo(cx, cy - radius)
-            path.lineTo(cx + radius * 0.88f, cy + radius * 0.65f)
-            path.lineTo(cx - radius * 0.88f, cy + radius * 0.65f)
-            path.close()
-            fill.color = Color.rgb(35, 220, 85)
-        } else {
-            for (i in 0..6) {
-                val a = Math.PI / 3.0 * i - Math.PI / 6.0
-                val x = cx + (radius * 0.9f * kotlin.math.cos(a)).toFloat()
-                val y = cy + (radius * 0.9f * kotlin.math.sin(a)).toFloat()
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            path.close()
-            fill.color = Color.rgb(255, 166, 20)
-        }
-        canvas.drawPath(path, fill)
-        val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = max(1.5f, radius * 0.12f)
-            color = Color.argb(190, 255, 255, 190)
-        }
-        canvas.drawPath(path, shine)
-    }
- 
-    private fun targetPosition(piece: Piece): Pair<Int, Int>? {
-        if (cell <= 0f) return null
-        val rows = piece.shape.size
-        val cols = piece.shape[0].size
-        val x = fingerX - cols * cell / 2f
-        val y = (fingerY - cell * 1.4f) - rows * cell / 2f
-        val col = kotlin.math.round((x - boardLeft) / cell).toInt()
-        val row = kotlin.math.round((y - boardTop) / cell).toInt()
-        return row to col
-    }
-    
-        private fun canPlace(shape: Array<IntArray>, sr: Int, sc: Int): Boolean {
-        for (r in shape.indices) for (c in shape[r].indices) {
-            if (shape[r][c] == 1) {
-                val rr = sr + r
-                val cc = sc + c
-                if (rr !in 0 until n || cc !in 0 until n || board[rr][cc] != 0) return false
-            }
+    private fun canPlace(shape: List<Pair<Int, Int>>, row: Int, col: Int): Boolean {
+        for ((dr, dc) in shape) {
+            val r = row + dr
+            val c = col + dc
+            if (r !in 0 until boardSize || c !in 0 until boardSize) return false
+            if (board[r][c] != 0) return false
         }
         return true
     }
 
-    private fun placePiece(piece: Piece, sr: Int, sc: Int) {
-        for (r in piece.shape.indices) for (c in piece.shape[r].indices) {
-            if (piece.shape[r][c] == 1) {
-                val rr = sr + r
-                val cc = sc + c
-                board[rr][cc] = piece.color
-                if (r == piece.gemRow && c == piece.gemCol) gems[rr][cc] = piece.gemType
+    private fun targetPosition(piece: Piece): Pair<Int, Int> {
+        val col = floor((fingerX - boardLeft) / cell).toInt()
+        val row = floor((fingerY - boardTop) / cell).toInt()
+        val minRow = piece.shape.minOf { it.first }
+        val minCol = piece.shape.minOf { it.second }
+        val maxRow = piece.shape.maxOf { it.first }
+        val maxCol = piece.shape.maxOf { it.second }
+
+        val anchorRow = row - (maxRow - minRow) / 2
+        val anchorCol = col - (maxCol - minCol) / 2
+        return anchorRow to anchorCol
+    }
+
+    private fun placePiece(piece: Piece, row: Int, col: Int) {
+        for ((dr, dc) in piece.shape) {
+            val r = row + dr
+            val c = col + dc
+            board[r][c] = piece.color
+            if (dr == piece.gemRow && dc == piece.gemCol && piece.gemType != 0) {
+                gemBoard[r][c] = piece.gemType
             }
         }
-        score += piece.shape.sumOf { row -> row.count { it == 1 } } * 10
-        val cleared = clearLines()
-        if (cleared > 0) {
+
+        currentScore += piece.shape.size * 10
+
+        val fullRows = (0 until boardSize).filter { r ->
+            (0 until boardSize).all { c -> board[r][c] != 0 }
+        }
+        val fullCols = (0 until boardSize).filter { c ->
+            (0 until boardSize).all { r -> board[r][c] != 0 }
+        }
+
+        var clearedLines = 0
+
+        for (r in fullRows) {
+            for (c in 0 until boardSize) {
+                collectGem(gemBoard[r][c])
+                board[r][c] = 0
+                gemBoard[r][c] = 0
+            }
+            clearedLines++
+        }
+
+        for (c in fullCols) {
+            for (r in 0 until boardSize) {
+                collectGem(gemBoard[r][c])
+                board[r][c] = 0
+                gemBoard[r][c] = 0
+            }
+            clearedLines++
+        }
+
+        if (clearedLines > 0) {
             combo++
-            score += cleared * 100 + max(0, combo - 1) * 50
-            tone?.startTone(ToneGenerator.TONE_PROP_ACK, 100)
-        } else combo = 0
-        onScoreChanged?.invoke(score)
-        onGemChanged?.invoke(greenLeft, goldLeft)
-        if (greenLeft <= 0 && goldLeft <= 0 && !levelComplete) {
+            currentScore += clearedLines * 100 * combo
+            createBurst(
+                boardLeft + (col + 1) * cell,
+                boardTop + (row + 1) * cell
+            )
+            haptic(3)
+        } else {
+            combo = 0
+            haptic(1)
+        }
+
+        onScoreChanged?.invoke(currentScore)
+
+        if (greenLeft <= 0 && goldLeft <= 0) {
             levelComplete = true
-            postDelayed({
-                onLevelCompleted?.invoke()
-                startLevel(level + 1)
-            }, 500)
+            post { onLevelComplete?.invoke(currentLevel) }
+        }
+
+        invalidate()
+    }
+
+    private fun collectGem(type: Int) {
+        when (type) {
+            1 -> if (greenLeft > 0) greenLeft--
+            2 -> if (goldLeft > 0) goldLeft--
         }
     }
 
-    private fun clearLines(): Int {
-        val rows = (0 until n).filter { r -> (0 until n).all { c -> board[r][c] != 0 } }
-        val cols = (0 until n).filter { c -> (0 until n).all { r -> board[r][c] != 0 } }
-        val toClear = mutableSetOf<Pair<Int, Int>>()
-        rows.forEach { r -> for (c in 0 until n) toClear.add(r to c) }
-        cols.forEach { c -> for (r in 0 until n) toClear.add(r to c) }
+    fun rotateTrayPieces() {
+        if (rotateCharges <= 0 || gameOver || levelComplete) return
 
-        for ((r, c) in toClear) {
-            val g = gems[r][c]
-            if (g == 1 && greenLeft > 0) greenLeft--
-            if (g == 2 && goldLeft > 0) goldLeft--
-            if (board[r][c] != 0) addBurst(board[r][c], boardLeft + (c + .5f) * cell, boardTop + (r + .5f) * cell)
-            board[r][c] = 0
-            gems[r][c] = 0
-        }
-        return rows.size + cols.size
-    }
+        tray.forEach { piece ->
+            if (piece != null && !piece.used) {
+                val maxCol = piece.shape.maxOf { it.second }
+                val oldGemRow = piece.gemRow
+                val oldGemCol = piece.gemCol
 
-    private fun addBurst(color: Int, x: Float, y: Float) {
-        repeat(7) {
-            particles.add(Particle(x, y, color, Random.nextFloat() * 7f - 3.5f,
-                Random.nextFloat() * -7f - 1f))
-        }
-    }
+                piece.shape = piece.shape.map { (r, c) ->
+                    c to (maxCol - r)
+                }
 
-    private fun drawParticles(canvas: Canvas) {
-        if (particles.isEmpty()) return
-        val iterator = particles.iterator()
-        while (iterator.hasNext()) {
-            val item = iterator.next()
-            item.x += item.vx
-            item.y += item.vy
-            item.vy += 0.22f
-            item.life -= 0.045f
-            if (item.life <= 0f) {
-                iterator.remove()
-            } else {
-                p.color = item.color
-                p.alpha = (255 * item.life).toInt().coerceIn(0, 255)
-                canvas.drawCircle(item.x, item.y, cell * 0.055f, p)
+                if (oldGemRow >= 0 && oldGemCol >= 0) {
+                    piece.gemRow = oldGemCol
+                    piece.gemCol = maxCol - oldGemRow
+                }
             }
         }
-        p.alpha = 255
-        if (particles.isNotEmpty()) postInvalidateOnAnimation()
+
+        rotateCharges--
+        haptic(2)
+        notifyPowerUps()
+        checkGameOver()
+        invalidate()
+    }
+
+    fun toggleBombMode() {
+        if (gameOver || levelComplete) return
+        if (bombCharges <= 0 && !bombModeActive) return
+
+        bombModeActive = !bombModeActive
+        notifyPowerUps()
+        invalidate()
+    }
+
+    private fun detonateBombAt(row: Int, col: Int) {
+        if (bombCharges <= 0 || gameOver || levelComplete) return
+
+        var removed = 0
+        for (r in max(0, row - 1)..min(boardSize - 1, row + 1)) {
+            for (c in max(0, col - 1)..min(boardSize - 1, col + 1)) {
+                if (board[r][c] != 0) {
+                    collectGem(gemBoard[r][c])
+                    board[r][c] = 0
+                    gemBoard[r][c] = 0
+                    removed++
+                }
+            }
+        }
+
+        currentScore += removed * 5
+        bombCharges--
+        bombModeActive = false
+        onScoreChanged?.invoke(currentScore)
+        notifyPowerUps()
+        haptic(3)
+
+        if (greenLeft <= 0 && goldLeft <= 0) {
+            levelComplete = true
+            post { onLevelComplete?.invoke(currentLevel) }
+        } else {
+            checkGameOver()
+        }
+
+        invalidate()
+    }
+
+    private fun notifyPowerUps() {
+        onPowerUpsChanged?.invoke(rotateCharges, bombCharges, bombModeActive)
     }
 
     private fun checkGameOver() {
-        if (gameOver || cell <= 0f) return
-        val possible = tray.any { piece ->
+        if (gameOver || levelComplete) return
+
+        val anyMoveAvailable = tray.any { piece ->
             piece != null && !piece.used &&
-                (0 until n).any { r -> (0 until n).any { c -> canPlace(piece.shape, r, c) } }
+                (0 until boardSize).any { r ->
+                    (0 until boardSize).any { c ->
+                        canPlace(piece.shape, r, c)
+                    }
+                }
         }
-        if (!possible) {
+
+        if (!anyMoveAvailable && rotateCharges <= 0 && bombCharges <= 0) {
             gameOver = true
             post { onGameOver?.invoke() }
         }
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (gameOver || levelComplete) return true
+    private fun haptic(type: Int) {
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                manager.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val duration = if (type == 3) 55L else 18L
+                vibrator.vibrate(
+                    VibrationEffect.createOneShot(
+                        duration,
+                        VibrationEffect.DEFAULT_AMPLITUDE
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(Color.rgb(12, 22, 42))
+
+        val availableWidth = width - dp(28)
+        val availableHeight = height * 0.61f
+        val boardPixels = min(availableWidth.toFloat(), availableHeight)
+        cell = boardPixels / boardSize
+        boardLeft = (width - boardPixels) / 2f
+        boardTop = dp(18).toFloat()
+        trayTop = boardTop + boardPixels + dp(68)
+
+        paint.color = Color.rgb(24, 39, 64)
+        canvas.drawRoundRect(
+            RectF(
+                boardLeft - dp(7),
+                boardTop - dp(7),
+                boardLeft + boardPixels + dp(7),
+                boardTop + boardPixels + dp(7)
+            ),
+            dp(16).toFloat(),
+            dp(16).toFloat(),
+            paint
+        )
+
+        for (r in 0 until boardSize) {
+            for (c in 0 until boardSize) {
+                val x = boardLeft + c * cell
+                val y = boardTop + r * cell
+
+                paint.color = Color.rgb(35, 53, 79)
+                canvas.drawRoundRect(
+                    RectF(x + 2, y + 2, x + cell - 2, y + cell - 2),
+                    dp(5).toFloat(),
+                    dp(5).toFloat(),
+                    paint
+                )
+
+                if (board[r][c] != 0) {
+                    drawBlock(canvas, x, y, cell, board[r][c])
+                    if (gemBoard[r][c] != 0) {
+                        drawGem(
+                            canvas,
+                            x + cell / 2,
+                            y + cell / 2,
+                            cell * 0.22f,
+                            gemBoard[r][c]
+                        )
+                    }
+                }
+            }
+        }
+
+        textPaint.textSize = sp(15f)
+        textPaint.color = Color.WHITE
+        canvas.drawText(
+            "GREEN: $greenLeft       GOLD: $goldLeft",
+            width / 2f,
+            boardTop + boardPixels + dp(34),
+            textPaint
+        )
+
+        val trayY = min(trayTop, height - dp(105).toFloat())
         val slotWidth = width / 3f
+
+        for (i in 0..2) {
+            val piece = tray[i] ?: continue
+            if (piece.used || i == dragging) continue
+            drawTrayPiece(
+                canvas,
+                piece,
+                slotWidth * i + slotWidth / 2f,
+                trayY + dp(35),
+                0.48f
+            )
+        }
+
+        if (dragging >= 0) {
+            tray[dragging]?.let {
+                drawTrayPiece(canvas, it, fingerX, fingerY - dp(58), 0.76f)
+            }
+        }
+
+        if (bombModeActive) {
+            textPaint.color = Color.YELLOW
+            textPaint.textSize = sp(15f)
+            canvas.drawText(
+                "TAP A BOARD BLOCK TO DROP BOMB",
+                width / 2f,
+                height - dp(12).toFloat(),
+                textPaint
+            )
+        }
+
+        drawParticles(canvas)
+    }
+
+    private fun drawTrayPiece(
+        canvas: Canvas,
+        piece: Piece,
+        centerX: Float,
+        centerY: Float,
+        scale: Float
+    ) {
+        val maxRow = piece.shape.maxOf { it.first }
+        val maxCol = piece.shape.maxOf { it.second }
+        val unit = min(cell * 0.48f, dp(23).toFloat()) * scale
+        val totalWidth = (maxCol + 1) * unit
+        val totalHeight = (maxRow + 1) * unit
+        val startX = centerX - totalWidth / 2f
+        val startY = centerY - totalHeight / 2f
+
+        piece.shape.forEach { (r, c) ->
+            val x = startX + c * unit
+            val y = startY + r * unit
+            drawBlock(canvas, x, y, unit, piece.color)
+            if (r == piece.gemRow && c == piece.gemCol && piece.gemType != 0) {
+                drawGem(canvas, x + unit / 2, y + unit / 2, unit * 0.22f, piece.gemType)
+            }
+        }
+    }
+
+    private fun drawBlock(canvas: Canvas, x: Float, y: Float, size: Float, color: Int) {
+        paint.color = Color.argb(95, 0, 0, 0)
+        canvas.drawRoundRect(
+            RectF(x + 2, y + 4, x + size - 1, y + size - 1),
+            dp(5).toFloat(),
+            dp(5).toFloat(),
+            paint
+        )
+
+        paint.color = color
+        canvas.drawRoundRect(
+            RectF(x + 1, y + 1, x + size - 3, y + size - 4),
+            dp(5).toFloat(),
+            dp(5).toFloat(),
+            paint
+        )
+
+        paint.color = Color.argb(90, 255, 255, 255)
+        canvas.drawRoundRect(
+            RectF(
+                x + 4,
+                y + 3,
+                x + size - 7,
+                y + max(5f, size * 0.22f)
+            ),
+            dp(3).toFloat(),
+            dp(3).toFloat(),
+            paint
+        )
+    }
+
+    private fun drawGem(canvas: Canvas, centerX: Float, centerY: Float, radius: Float, type: Int) {
+        val path = Path()
+
+        if (type == 1) {
+            path.moveTo(centerX, centerY - radius)
+            path.lineTo(centerX + radius, centerY + radius)
+            path.lineTo(centerX - radius, centerY + radius)
+            path.close()
+            paint.color = Color.GREEN
+        } else {
+            for (i in 0..5) {
+                val angle = Math.PI / 3.0 * i - Math.PI / 2.0
+                val x = centerX + (cos(angle) * radius).toFloat()
+                val y = centerY + (sin(angle) * radius).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            paint.color = Color.YELLOW
+        }
+
+        canvas.drawPath(path, paint)
+    }
+
+    private fun createBurst(x: Float, y: Float) {
+        repeat(18) {
+            val angle = random.nextFloat() * 6.28f
+            val speed = 2f + random.nextFloat() * 5f
+            particles.add(
+                Particle(
+                    x = x,
+                    y = y,
+                    vx = cos(angle) * speed,
+                    vy = sin(angle) * speed,
+                    life = 28,
+                    color = blockColors.random()
+                )
+            )
+        }
+    }
+
+    private fun drawParticles(canvas: Canvas) {
+        val iterator = particles.iterator()
+
+        while (iterator.hasNext()) {
+            val particle = iterator.next()
+            paint.color = particle.color
+            paint.alpha = (255 * particle.life / 28f).toInt().coerceIn(0, 255)
+            canvas.drawCircle(particle.x, particle.y, dp(4).toFloat(), paint)
+
+            particle.x += particle.vx
+            particle.y += particle.vy
+            particle.vy += 0.12f
+            particle.life--
+
+            if (particle.life <= 0) iterator.remove()
+        }
+
+        paint.alpha = 255
+        if (particles.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (event.y < trayTop) return false
-                val index = (event.x / slotWidth).toInt().coerceIn(0, 2)
-                val piece = tray[index] ?: return false
-                if (piece.used) return false
-                dragging = index
                 fingerX = event.x
                 fingerY = event.y
-                parent?.requestDisallowInterceptTouchEvent(true)
-                invalidate()
+
+                if (gameOver || levelComplete) return true
+
+                if (bombModeActive) {
+                    if (cell > 0f) {
+                        val col = floor((event.x - boardLeft) / cell).toInt()
+                        val row = floor((event.y - boardTop) / cell).toInt()
+                        if (row in 0 until boardSize && col in 0 until boardSize) {
+                            detonateBombAt(row, col)
+                        }
+                    }
+                    return true
+                }
+
+                val slotWidth = width / 3f
+                val trayY = min(trayTop, height - dp(105).toFloat())
+
+                if (event.y >= trayY - dp(20)) {
+                    val index = (event.x / slotWidth).toInt().coerceIn(0, 2)
+                    if (tray[index] != null && tray[index]?.used == false) {
+                        dragging = index
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        invalidate()
+                    }
+                }
                 return true
             }
+
             MotionEvent.ACTION_MOVE -> {
                 if (dragging >= 0) {
                     fingerX = event.x
@@ -457,24 +651,32 @@ class BlockGameView @JvmOverloads constructor(
                 }
                 return true
             }
+
             MotionEvent.ACTION_UP -> {
                 if (dragging >= 0) {
                     val piece = tray[dragging]
-                    if (piece != null) {
-                        val pos = targetPosition(piece)
-                        if (pos != null && canPlace(piece.shape, pos.first, pos.second)) {
-                            placePiece(piece, pos.first, pos.second)
+                    if (piece != null && cell > 0f) {
+                        val position = targetPosition(piece)
+                        if (canPlace(piece.shape, position.first, position.second)) {
+                            placePiece(piece, position.first, position.second)
                             piece.used = true
-                            if (tray.all { it == null || it.used }) refillTray()
-                            else checkGameOver()
+
+                            if (tray.all { it == null || it.used }) {
+                                refillTray()
+                            } else {
+                                checkGameOver()
+                            }
                         }
                     }
+
                     dragging = -1
                     invalidate()
                 }
+
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
             }
+
             MotionEvent.ACTION_CANCEL -> {
                 dragging = -1
                 parent?.requestDisallowInterceptTouchEvent(false)
@@ -482,6 +684,13 @@ class BlockGameView @JvmOverloads constructor(
                 return true
             }
         }
+
         return true
     }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun sp(value: Float): Float =
+        value * resources.displayMetrics.scaledDensity
 }
