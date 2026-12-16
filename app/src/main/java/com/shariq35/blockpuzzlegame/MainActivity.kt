@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
@@ -25,21 +26,25 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences("BlockPuzzlePrefs", Context.MODE_PRIVATE)
         bestScore = prefs.getInt("best_score", 0)
-        bestScoreText.text = bestScore.toString()
+        bestScoreText.text = "Best: $bestScore"
 
         gameView.onScoreChanged = { newScore ->
-            scoreText.text = newScore.toString()
+            scoreText.text = "Score: $newScore"
             if (newScore > bestScore) {
                 bestScore = newScore
-                bestScoreText.text = bestScore.toString()
+                bestScoreText.text = "Best: $bestScore"
                 prefs.edit().putInt("best_score", bestScore).apply()
             }
+        }
+
+        gameView.onLevelCompleted = {
+            Toast.makeText(this, "Level Complete! 🎉 +Bonus", Toast.LENGTH_SHORT).show()
         }
 
         gameView.onGameOver = {
             AlertDialog.Builder(this)
                 .setTitle("Game Over!")
-                .setMessage("Aapka Score: ${scoreText.text}\nBest Score: $bestScore")
+                .setMessage("${scoreText.text}\nBest Score: $bestScore")
                 .setCancelable(false)
                 .setPositiveButton("Phir Se Khelein") { _, _ ->
                     gameView.resetGame()
