@@ -282,7 +282,7 @@ class BlockGameView @JvmOverloads constructor(
         val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = max(2f, (r - l) * 0.09f)
-            color = Color.argb(150, 255, 255, 255)
+         this.color = Color.argb(150, 255, 255, 255)
         }
         canvas.drawLine(l + 3, t + 3, r - 4, t + 3, light)
         canvas.drawLine(l + 3, t + 3, l + 3, b - 4, light)
@@ -290,7 +290,7 @@ class BlockGameView @JvmOverloads constructor(
         val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = max(2f, (r - l) * 0.10f)
-            color = Color.argb(130, 0, 0, 0)
+          this.color = Color.argb(130, 0, 0, 0)
         }
         canvas.drawLine(r - 3, t + 3, r - 3, b - 3, shade)
         canvas.drawLine(l + 3, b - 3, r - 3, b - 3, shade)
