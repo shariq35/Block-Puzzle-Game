@@ -325,19 +325,19 @@ class BlockGameView @JvmOverloads constructor(
         }
         canvas.drawPath(path, shine)
     }
-
+ 
     private fun targetPosition(piece: Piece): Pair<Int, Int>? {
         if (cell <= 0f) return null
         val rows = piece.shape.size
         val cols = piece.shape[0].size
         val x = fingerX - cols * cell / 2f
-        val y = fingerY - rows * cell - cell * 1.25f
-        val col = ((x - boardLeft) / cell).toInt()
-        val row = ((y - boardTop) / cell).toInt()
+        val y = (fingerY - cell * 1.4f) - rows * cell / 2f
+        val col = kotlin.math.round((x - boardLeft) / cell).toInt()
+        val row = kotlin.math.round((y - boardTop) / cell).toInt()
         return row to col
     }
-
-    private fun canPlace(shape: Array<IntArray>, sr: Int, sc: Int): Boolean {
+    
+        private fun canPlace(shape: Array<IntArray>, sr: Int, sc: Int): Boolean {
         for (r in shape.indices) for (c in shape[r].indices) {
             if (shape[r][c] == 1) {
                 val rr = sr + r
